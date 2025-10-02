@@ -1,0 +1,5 @@
+numpy<2.0
+Flask
+Flask-SocketIO
+Flask-Cors
+sounddevice

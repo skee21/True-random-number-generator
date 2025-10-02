@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clap Randomness Generator</title>
+    <style>
+        /* Basic styles for the entire page */
+        body {
+            font-family: sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            background: #f0f0f0;
+            margin: 0;
+        }
+        /* Styles for the main content box */
+        #container {
+            text-align: center;
+            background: white;
+            padding: 40px;
+            border-radius: 10px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            min-width: 300px;
+            max-width: 600px;
+        }
+        h1 { color: #333; }
+        p { color: #666; }
+        /* Styles for the main button */
+        #toggleButton {
+            padding: 15px 30px;
+            font-size: 16px;
+            cursor: pointer;
+            border: none;
+            border-radius: 5px;
+            background-color: #28a745; /* Green for 'start' */
+            color: white;
+            margin-bottom: 20px;
+            transition: background-color 0.3s;
+        }
+        /* Style for the button when it's actively listening */
+        #toggleButton.listening {
+            background-color: #dc3545; /* Red for 'stop' */
+        }
+        /* Styles for the container displaying the generated number */
+        #numberContainer {
+            font-family: monospace;
+            font-size: 5em;
+            font-weight: bold;
+            color: #007bff;
+            min-height: 80px; /* Prevents layout shift */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        /* Styles for the container displaying the seed hash */
+        #seedContainer {
+            font-family: monospace;
+            font-size: 0.8em;
+            background: #e9ecef;
+            padding: 10px;
+            border-radius: 5px;
+            color: #6c757d;
+            word-wrap: break-word; /* Prevents long seed from breaking layout */
+            min-height: 20px;
+            margin-top: 15px;
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <h1>👏 Clap to Generate a Number</h1>
+        <p id="status">Click the button to start listening.</p>
+        <button id="toggleButton">Start Listening</button>
+        <div id="numberContainer">...</div>
+        <div id="seedContainer">Seed will appear here...</div>
+    </div>
+
+    <!-- Include the Socket.IO client library from a CDN -->
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+
+    <script>
+        // Establish a connection to the backend server.
+        // The URL should match the address where your Python server is running.
+        const socket = io("http://127.0.0.1:5000");
+
+        // Get references to the HTML elements we need to interact with.
+        const toggleButton = document.getElementById('toggleButton');
+        const statusEl = document.getElementById('status');
+        const numberContainer = document.getElementById('numberContainer');
+        const seedContainer = document.getElementById('seedContainer');
+
+        // State variables to manage the audio listening process.
+        let isListening = false;
+        let audioContext;
+        let scriptNode;
+        let mediaStream;
+
+        // --- SOCKET.IO EVENT LISTENERS ---
+
+        // This runs when the connection to the server is successfully established.
+        socket.on('connect', () => {
+            console.log('Connected to backend server!');
+            statusEl.textContent = 'Connected. Click the button to start.';
+        });
+
+        // This is the most important listener. It triggers when the server sends a 'random_number' event.
+        socket.on('random_number', (data) => {
+            console.log('Received data:', data);
+            // Update the webpage to display the number and the seed received from the server.
+            numberContainer.textContent = data.number;
+            seedContainer.textContent = `Seed: ${data.seed_used}`;
+        });
+
+        // This runs if the connection to the server is lost.
+        socket.on('disconnect', () => {
+            console.log('Disconnected from server.');
+            statusEl.textContent = 'Disconnected. Please refresh.';
+            stopListening(); // Stop audio capture if the server disconnects.
+        });
+
+        // --- AUDIO CAPTURE FUNCTIONS ---
+
+        /**
+         * Asynchronously starts capturing audio from the user's microphone.
+         */
+        async function startListening() {
+            if (isListening) return; // Do nothing if already listening.
+            try {
+                // Request permission to use the microphone.
+                mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+                // Create a new AudioContext.
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                
+                // Create a source node from the microphone stream.
+                const source = audioContext.createMediaStreamSource(mediaStream);
+                // Create a ScriptProcessorNode to get raw audio data.
+                scriptNode = audioContext.createScriptProcessor(4096, 1, 1); // bufferSize, inputChannels, outputChannels
+
+                // Set up a callback function that runs every time the audio buffer is full.
+                scriptNode.onaudioprocess = (audioProcessingEvent) => {
+                    const inputBuffer = audioProcessingEvent.inputBuffer;
+                    // Get the raw audio data (as an array of floats).
+                    const inputData = inputBuffer.getChannelData(0);
+                    // Send this data to the server over the websocket connection.
+                    socket.emit('audio_data', Array.from(inputData));
+                };
+
+                // Connect the audio graph: source -> processor -> destination (speakers, though we don't output sound).
+                source.connect(scriptNode);
+                scriptNode.connect(audioContext.destination);
+
+                // Update the UI to reflect the "listening" state.
+                isListening = true;
+                toggleButton.textContent = 'Stop Listening';
+                toggleButton.classList.add('listening');
+                statusEl.textContent = '👂 Listening... Please clap!';
+                numberContainer.textContent = '...'; // Reset display
+                seedContainer.textContent = 'Seed will appear here...';
+
+            } catch (e) {
+                console.error("Error starting audio capture:", e);
+                statusEl.textContent = "Error: Could not access microphone.";
+            }
+        }
+
+        /**
+         * Stops capturing audio and cleans up resources.
+         */
+        function stopListening() {
+            if (!isListening) return; // Do nothing if not listening.
+            
+            // Stop the microphone track.
+            if (mediaStream) {
+                mediaStream.getTracks().forEach(track => track.stop());
+            }
+            // Disconnect the audio nodes to stop processing.
+            if (scriptNode) {
+                scriptNode.disconnect();
+            }
+            // Close the AudioContext to release system resources.
+            if (audioContext) {
+                audioContext.close();
+            }
+
+            // Update the UI to reflect the "stopped" state.
+            isListening = false;
+            toggleButton.textContent = 'Start Listening';
+            toggleButton.classList.remove('listening');
+            statusEl.textContent = 'Stopped. Click to start again.';
+        }
+
+        // --- EVENT LISTENER FOR THE BUTTON ---
+
+        // Add a click event listener to the main button.
+        toggleButton.addEventListener('click', () => {
+            // Toggle between starting and stopping the listening process.
+            if (isListening) {
+                stopListening();
+            } else {
+                startListening();
+            }
+        });
+    </script>
+</body>
+</html>
