@@ -86,7 +86,7 @@ Backend Setup
 
     Run the backend server:
 
-    python backend.py
+    python app.py
 
     The server will start and listen for connections on http://0.0.0.0:5000.
 
